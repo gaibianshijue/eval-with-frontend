@@ -25,7 +25,8 @@
 | `request_store.py` | 只读解析 `benchmark_data.db`：`list_databases` / `query`（响应码 + 关键字筛选）/ `detail`（请求体 + 解码响应）；`_SafeUnpickler` 限制反序列化类型，兼容 OpenAI / Anthropic 两种事件流；`detail` 额外返回 `response_headers`（老库无该列时返回 `{}`） |
 | `evalscope_schema.py` | 反射 `Arguments` 生成参数元信息（供前端动态渲染高级面板）；解析 `evalscope perf ...` 命令回填表单；维护 `MANAGED_FIELDS` / `DATASET_PRESETS` / `MULTI_TURN_DATASETS` |
 | `perf_anthropic.py` | Anthropic `/v1/messages` 压测插件，`@register_api('anthropic')`；负责请求体转换（system 抽离、tool_call → tool_use/tool_result）、`x-api-key` 鉴权、SSE 事件解析与 usage 统计；`GATEWAY_MAX_RETRIES=0` **默认不重试**（网关 400/503、连接被拒/EOF 都如实计入失败，才能反映全链路稳定性），调大才走指数退避，参数类 4xx 永不重试；`_post_once` 把 HTTP 响应头挂到 `BenchmarkData.response_headers`（dataclass 无 slots，可动态加属性），成功与失败响应都记；SSE 收到 `message_stop` 立即跳出（网关常在其后 keep-alive 不关连接，只靠 `iter_any()` 读到 EOF 会空等到 `read_timeout=600`，表现为最后 1~2 个请求卡住） |
-| `perf_datasets.py` | 数据集插件：`mock_messages`（`@register_dataset`，每行一个 messages 数组，整段历史作为**一次请求**发出）+ 同名覆盖 `random_multi_turn` 的 `SanitizedRandomMultiTurnDatasetPlugin`（清洗随机 token 解码出的 `Cc` 控制字符与 `Cf` 零宽字符，避免 `\u0000` 让网关截断 body） |
+| `perf_datasets.py` | 数据集插件：`mock_messages`（`@register_dataset`，每行一个 messages 数组，整段历史作为**一次请求**发出）+ 同名覆盖 `random` / `random_multi_turn` 的 `SanitizedRandomDatasetPlugin` / `SanitizedRandomMultiTurnDatasetPlugin`（清洗随机 token 解码出的 `Cc` 控制字符与 `Cf` 零宽字符，避免 `\u0000` 让网关截断 body） |
+| `builtin_tokenizers.py` | 内置 tokenizer 注册/解析：`tokenizers_builtin/{openai,deepseek,qwen,glm}`；`resolve_tokenizer_path()` 支持 `builtin:<id>`、短名 `openai/deepseek/qwen/glm`、空值按模型名自动匹配，其它值按路径/仓库 ID 透传 |
 | `mock_dataset.py` | 转换脚本：把真实抓取的请求体（anthropic / openai 形态）转成 `datasets/*.jsonl` + `manifest.json`；`build_trace_raw` 产出**保真**快照（`tool_use`/`tool_result` 原样，剔除无 signature 的 `thinking`），`build_trace` 产出文本渲染版 |
 | `csv_writer.py` | CSV 输出：23 列表头（尾部 `Avg_Turns`），`write_run`/`write_avg`，注意 `avg_ttft`/`avg_tpot`/`avg_itl` 单位是 ms，CSV 统一转 s |
 | `templates/index.html` | 单页前端骨架（命令导入 / 连接 / 数据集（含工具定义）/ 批量网格 / 执行参数 / 高级参数 + 右侧进度日志 + 结果表 + 请求详情） |
@@ -69,7 +70,7 @@ python app.py  # 监听 0.0.0.0:5000
 ## 注意事项
 
 - `run_perf_benchmark` 内部使用模块级 `asyncio.Event`，多线程并发需串行化（`_evalscope_lock`）
-- `random` 任务必须提供 `tokenizer_path`，`RunConfig.validate()` 做了前置校验
+- `random` 任务必须有可用的 tokenizer：`RunConfig.validate()` 用 `builtin_tokenizers.resolve_tokenizer_path()` 校验，`tokenizer_path` 留空时按 `model_name` 自动匹配内置 openai / deepseek / qwen / glm，匹配不到才报错
 - `manual` 任务：前端录入 `{question, answer}` 列表（question 必填、answer 选填仅记录），`start()` 时把问题逐行 JSON 编码落盘到 `history/<ts>/manual_dataset.jsonl`，复用 evalscope `line_by_line` 插件读取（每行一个 JSON 字符串，可含换行）
 - `stream` 参数（流式/非流式）经 `RunConfig.stream` 透传给 `Arguments.stream`，默认 True
 - evalscope 的 `avg_ttft`/`avg_tpot`/`avg_itl` 单位是 ms，P90 的 `ttft`/`tpot` 也是 ms，`_p90_seconds` 已处理转换
@@ -117,7 +118,7 @@ python app.py  # 监听 0.0.0.0:5000
   `HTTP 404 NOT FOUND (empty response body)`
 - **random prompt 必须清洗不可见字符**：`random_multi_turn` 用随机 token id 解码，会产出 `Cc` 控制字符
   （`\u0000`–`\u001f`、`\u007f`）和 `Cf` 零宽字符（U+200B/FEFF/00AD/202C）。`\u0000` 在部分网关会被当字符串
-  终止符导致 body 截断 → `400 / EOF`。`perf_datasets.py` 的 `SanitizedRandomMultiTurnDatasetPlugin` 用同名覆盖
+  终止符导致 body 截断 → `400 / EOF`。`perf_datasets.py` 的 `SanitizedRandomDatasetPlugin` / `SanitizedRandomMultiTurnDatasetPlugin` 用同名覆盖
   注册并清洗；**注册要发生在 evalscope 插件 import 之后**（`register_dataset` 后注册覆盖先注册）
 - **mock 数据集**：`datasets/*.jsonl` 由 `mock_dataset.py` 从真实请求体生成，`manifest.json` 是前端下拉的唯一数据源
   （`GET /datasets`）。`mock_messages` 一行 = 一次完整历史请求（重放轨迹），`custom_multi_turn` 一行 = 一段对话、

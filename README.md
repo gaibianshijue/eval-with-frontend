@@ -107,7 +107,7 @@ keep-alive 而不立即关闭连接。插件最初只靠 `response.content.iter_
 |---|---|
 | model_name | `model` |
 | api_url | `url` |
-| tokenizer_path | `tokenizer_path`（选择 `random` 任务时必填，等价于 evalscope `--tokenizer-path`） |
+| tokenizer_path | `tokenizer_path`（random / random_multi_turn 必需；留空时按 `model_name` 自动匹配内置 tokenizer，等价于 evalscope `--tokenizer-path`） |
 | openai_api_keys[] | `api_key`（每个 key 视为一个并行用户；仅传给 SDK，不落盘） |
 | dataset_path | `dataset_path`（自定义数据集任务） |
 | dataset_name | `dataset`（默认 `line_by_line`） |
@@ -118,7 +118,7 @@ keep-alive 而不立即关闭连接。插件最初只靠 `response.content.iter_
 | log_every_n_query | `log_every_n_query` |
 | prefix_length | `prefix_length` |
 | wait_between_tests | 各 sub-test 之间 sleep（runner 自管） |
-| task_types | random / dataset / manual（runner 内分支处理；`random` 需要同时提供 `tokenizer_path`，`dataset` 即「自定义数据集」） |
+| task_types | random / dataset / manual（runner 内分支处理；`random` 需要可用的 `tokenizer_path` 或能匹配内置词表的模型名，`dataset` 即「自定义数据集」） |
 | api | `api`（协议：`openai` / `anthropic` / `openai_responses` / `dashscope`；由「接口协议」下拉接管） |
 | multi_turn | `multi_turn`（多轮对话压测开关） |
 | min_turns / max_turns | `min_turns` / `max_turns`（多轮轮数范围；`max_turns` 同时是多轮数据集的截断上限） |
@@ -230,7 +230,7 @@ evalscope 的 perf 模块本身没有 Anthropic 插件（请求体与响应解�
   一旦重试，失败率与 P99 都会被"抹平"成一次成功，结果不可信。
   需要「只看服务端上限、忽略瞬时抖动」时把常量改成 3（1s/2s/4s 指数退避），
   参数类错误（401/403/404/413/字段校验）即使开启也不会重试
-- `perf_datasets.py`：用同名子类覆盖 `random_multi_turn`，清洗随机 token 解码出的 `Cc` 控制字符
+- `perf_datasets.py`：用同名子类覆盖 `random` 与 `random_multi_turn`，清洗随机 token 解码出的 `Cc` 控制字符
   （含 `\u0000`，部分网关会当字符串终止符导致 body 截断）与 `Cf` 零宽字符
   （U+200B / U+FEFF / U+00AD / U+202C 等）
 
@@ -358,7 +358,12 @@ Total_token_through(tok/s), output_dir
 
 ## random 任务注意事项
 
-选择 `random` 任务时必须填写 `tokenizer_path`。evalscope 的 random dataset 需要 tokenizer 来生成/统计随机 prompt token 长度；未填写时前端会在提交前拦截，后端也会在 `/start` 阶段拒绝启动并返回明确错误信息。
+evalscope 的 `random` / `random_multi_turn` dataset 需要 tokenizer 来生成随机 prompt；原版 evalscope 不自带词表。本项目把 openai / deepseek / qwen / glm 四个词表随仓库打包在 `tokenizers_builtin/`，由 `builtin_tokenizers.py` 注册：
+
+- 前端「Tokenizer」下拉可直接选择内置词表，选「自动」时按模型名匹配（如 `Qwen3-8B` → qwen、`deepseek-v4-flash` → deepseek、`GLM-4.6` → glm、`gpt-4o` → openai）；
+- `tokenizer_path` 留空时，后端 `/start` 也会按 `model_name` 再匹配一次，匹配成功即自动使用内置路径；
+- 仍支持填写本地路径、HuggingFace / ModelScope 仓库 ID 或旧项目路径（旧 `deepseek-v4-flash-tokenizer` 目录名会自动回退到内置 deepseek）；
+- 既没有自定义路径、模型名又无法匹配内置词表时，前端提交前拦截，后端 `/start` 也会拒绝启动并返回明确错误信息。
 
 ## 限制（demo 阶段）
 

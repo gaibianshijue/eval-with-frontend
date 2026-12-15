@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterator, List
 from evalscope.perf.arguments import Arguments
 from evalscope.perf.plugin.datasets.base import DatasetPluginBase, Messages
 from evalscope.perf.plugin.datasets.multi_turn import RandomMultiTurnDatasetPlugin
+from evalscope.perf.plugin.datasets.random_dataset import RandomDatasetPlugin
 from evalscope.perf.plugin.registry import register_dataset
 from evalscope.utils import get_logger
 
@@ -89,6 +90,28 @@ def sanitize_prompt_text(text: str) -> str:
             continue
         kept.append(ch)
     return ''.join(kept)
+
+
+@register_dataset('random')
+class SanitizedRandomDatasetPlugin(RandomDatasetPlugin):
+    """官方 ``random`` + 不可见字符清洗（与 random_multi_turn 一致）。
+
+    单轮 random 同样用随机 token id 解码出文本，可能混入 ``\u0000`` 等控制字符导致网关
+    截断 body。这里在数据集层清洗；``--tokenize-prompt`` 产出的是 token id 列表，原样透传。
+    """
+
+    def build_messages(self) -> Iterator[Any]:
+        for item in super().build_messages():
+            if isinstance(item, str):
+                yield sanitize_prompt_text(item)
+            elif isinstance(item, list) and item and isinstance(item[0], dict):
+                for message in item:
+                    content = message.get('content')
+                    if isinstance(content, str):
+                        message['content'] = sanitize_prompt_text(content)
+                yield item
+            else:
+                yield item
 
 
 @register_dataset('random_multi_turn')

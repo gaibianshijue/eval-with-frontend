@@ -87,8 +87,18 @@
           <input id="api_url" type="text" placeholder="http://127.0.0.1:8000/v1/chat/completions" spellcheck="false">
         </div>
         <div class="field">
-          <label for="tokenizer_path">Tokenizer 路径</label>
-          <input id="tokenizer_path" type="text" placeholder="random 任务必填（--tokenizer-path）" spellcheck="false">
+          <label for="tokenizer_builtin">Tokenizer（random 任务）</label>
+          <select id="tokenizer_builtin">
+            <option value="">自动（按模型名匹配内置 tokenizer）</option>
+            {% for t in builtin_tokenizers %}
+            <option value="builtin:{{ t.id }}" data-path="{{ t.path }}" data-match="{{ t.auto_match }}"
+              {% if not t.available %}disabled{% endif %}>{{ t.label }}{% if not t.available %}（文件缺失）{% endif %}</option>
+            {% endfor %}
+            <option value="custom">自定义路径 / HuggingFace 仓库</option>
+          </select>
+          <input id="tokenizer_path" type="text"
+            placeholder="选择内置 tokenizer 后自动填入；也可手填本地路径或 HF 仓库 ID" spellcheck="false">
+          <div class="rows-tip" id="tokenizer-tip">内置 openai / deepseek / qwen / glm 词表随项目打包；留空时按模型名自动匹配</div>
         </div>
         <div class="field">
           <label>API Keys</label>
@@ -138,7 +148,7 @@
 
         <div class="field field-wide">
           <label class="switch"><input type="checkbox" id="multi_turn"> 多轮对话压测（--multi-turn）</label>
-          <div class="rows-tip">多轮下「请求数」表示对话数；random 任务自动改用 random_multi_turn（需 tokenizer）</div>
+          <div class="rows-tip">多轮下「请求数」表示对话数；random 任务自动改用 random_multi_turn（使用上方 tokenizer）</div>
         </div>
         <div class="multi-turn-box" id="multi-turn-box" hidden>
           <div class="inline-grid">

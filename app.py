@@ -18,6 +18,7 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
 import request_store
+from builtin_tokenizers import list_builtin_tokenizers
 from evalscope_schema import describe_arguments, parse_perf_command
 from runner import BenchmarkRunner
 
@@ -67,7 +68,7 @@ _runner = BenchmarkRunner(history_root=HISTORY_DIR, broadcast=_broadcast)
 # ---------- routes ----------
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", builtin_tokenizers=list_builtin_tokenizers())
 
 
 @app.route("/state", methods=["GET"])

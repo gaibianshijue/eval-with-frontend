@@ -27,6 +27,7 @@ from evalscope.perf.multi_turn_args import MultiTurnArgs
 from evalscope.perf.plugin.registry import ApiRegistry
 from evalscope.utils.logger import get_logger as get_evalscope_logger
 
+from builtin_tokenizers import resolve_tokenizer_path
 from csv_writer import CsvWriter
 from evalscope_schema import MULTI_TURN_DATASETS, MULTI_TURN_PATH_REQUIRED
 
@@ -38,7 +39,7 @@ except Exception as _e:  # noqa: BLE001
 
 # 注册 perf 数据集插件（import 副作用）：
 #   * mock_messages：重放真实 agent 轨迹
-#   * random_multi_turn：清洗随机 token 解码出的控制/零宽字符（同名覆盖官方插件）
+#   * random / random_multi_turn：清洗随机 token 解码出的控制/零宽字符（同名覆盖官方插件）
 try:  # pragma: no cover
     import perf_datasets  # noqa: F401
 except Exception as _e:  # noqa: BLE001
@@ -385,8 +386,10 @@ class RunConfig:
         for t in self.task_types:
             if t not in ("random", "dataset", "manual"):
                 return f"未知 task_type: {t}"
-            if t == "random" and not self.tokenizer_path:
-                return "选择了 random 任务但未填写 tokenizer_path（evalscope random dataset 需要 --tokenizer-path）"
+            if t == "random" and not resolve_tokenizer_path(self.tokenizer_path, self.model_name):
+                return ("选择了 random 任务但没有可用 tokenizer：请选择内置 tokenizer"
+                        "（openai / deepseek / qwen / glm），或填写 tokenizer_path；"
+                        f"当前 model_name={self.model_name!r} 无法自动匹配")
             if t == "dataset" and not self.dataset_name:
                 return "选择了「自定义数据集」任务但未填写 dataset 名称"
             if t == "dataset" and self.dataset_name in (
@@ -414,8 +417,9 @@ class RunConfig:
                 return "多轮参数不合法：需满足 1 <= min_turns <= max_turns"
             if "manual" in self.task_types:
                 return "多轮模式不支持 manual 任务，请改用 custom_multi_turn 数据集"
-            if "random" in self.task_types and not self.tokenizer_path:
-                return "多轮 + random 任务需要 tokenizer_path（random_multi_turn 依赖 tokenizer 生成上下文）"
+            if "random" in self.task_types and not resolve_tokenizer_path(self.tokenizer_path, self.model_name):
+                return ("多轮 + random 任务没有可用 tokenizer：请选择内置 tokenizer"
+                        "（openai / deepseek / qwen / glm），或填写 tokenizer_path")
             if "dataset" in self.task_types:
                 name = self.dataset_name
                 if name not in MULTI_TURN_DATASETS:
@@ -738,7 +742,7 @@ class BenchmarkRunner:
             debug=False,
             log_every_n_query=cfg.log_every_n_query,
             prefix_length=cfg.prefix_length,
-            tokenizer_path=cfg.tokenizer_path or None,
+            tokenizer_path=resolve_tokenizer_path(cfg.tokenizer_path, cfg.model_name),
             outputs_dir=str(outputs_dir or (self._run_dir / "outputs")),
             stream=cfg.stream,
         )

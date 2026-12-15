@@ -15,6 +15,7 @@ const DOM = {
     datasetPresets: $('dataset-presets'),
     builtinDataset: $('builtin_dataset'), builtinTip: $('builtin-dataset-tip'),
     modelName: $('model_name'), apiUrl: $('api_url'), tokenizerPath: $('tokenizer_path'),
+    tokenizerBuiltin: $('tokenizer_builtin'), tokenizerTip: $('tokenizer-tip'),
     apiKeyContainer: $('api-key-container'), keySummary: $('key-summary'),
     addApiKeyBtn: $('add-api-key-btn'),
     datasetName: $('dataset_name'), datasetPath: $('dataset_path'),
@@ -447,8 +448,84 @@ function initDynamicRows() {
     refreshManual();
 }
 
+/* ------------------------------------------------ tokenizer 内置选择 */
+function builtinTokenizerOptionByPath(path) {
+    const raw = (path || '').trim();
+    if (!raw) return null;
+    const lower = raw.toLowerCase();
+    const norm = lower.replace(/\\/g, '/');
+    for (const opt of DOM.tokenizerBuiltin.options) {
+        if (!opt.value.startsWith('builtin:')) continue;
+        const id = opt.value.slice('builtin:'.length);
+        const builtinPath = (opt.dataset.path || '').trim().toLowerCase();
+        if (builtinPath && lower === builtinPath) return opt;
+        if (lower === id || lower === opt.value || norm.endsWith('/tokenizers_builtin/' + id)) return opt;
+    }
+    return null;
+}
+
+function autoBuiltinTokenizer(modelName) {
+    const name = (modelName !== undefined ? modelName : DOM.modelName.value || '')
+        .trim().toLowerCase();
+    if (!name) return null;
+    for (const opt of DOM.tokenizerBuiltin.options) {
+        const keys = opt.dataset.match;
+        if (!keys) continue;
+        if (keys.split(',').some((k) => k && name.includes(k))) return opt;
+    }
+    return null;
+}
+
+function updateTokenizerTip() {
+    if (!DOM.tokenizerTip) return;
+    const sel = DOM.tokenizerBuiltin.value;
+    if (!sel) {
+        const matched = builtinTokenizerOptionByPath(DOM.tokenizerPath.value);
+        DOM.tokenizerTip.textContent = matched
+            ? `已按模型名自动匹配：${matched.textContent}`
+            : '未按模型名匹配到内置 tokenizer，请手动选择，或切换「自定义路径」填写';
+    } else if (sel === 'custom') {
+        DOM.tokenizerTip.textContent = '使用自定义路径 / HuggingFace / ModelScope 仓库 ID';
+    } else {
+        const opt = DOM.tokenizerBuiltin.options[DOM.tokenizerBuiltin.selectedIndex];
+        DOM.tokenizerTip.textContent = '使用内置 tokenizer：' + (opt ? opt.textContent : sel);
+    }
+}
+
+/* 自动模式：按当前模型名回填内置路径；其他模式只刷新提示 */
+function syncTokenizer() {
+    if (!DOM.tokenizerBuiltin) return;
+    if (DOM.tokenizerBuiltin.value === '') {
+        const matched = autoBuiltinTokenizer();
+        DOM.tokenizerPath.value = matched ? (matched.dataset.path || '') : '';
+    }
+    updateTokenizerTip();
+}
+
+function onTokenizerSelectChange() {
+    const sel = DOM.tokenizerBuiltin;
+    if (sel.value === '') {
+        const matched = autoBuiltinTokenizer();
+        DOM.tokenizerPath.value = matched ? (matched.dataset.path || '') : '';
+    } else if (sel.value !== 'custom') {
+        const opt = sel.options[sel.selectedIndex];
+        DOM.tokenizerPath.value = (opt && opt.dataset.path) || '';
+    }
+    updateTokenizerTip();
+    updateGridSummary();
+}
+
+function onTokenizerPathInput() {
+    const raw = DOM.tokenizerPath.value.trim();
+    const matched = builtinTokenizerOptionByPath(raw);
+    if (matched) DOM.tokenizerBuiltin.value = matched.value;
+    else DOM.tokenizerBuiltin.value = raw ? 'custom' : '';
+    updateTokenizerTip();
+}
+
 /* ------------------------------------------------ 收集 / 应用 */
 function collectConfig() {
+    if (DOM.tokenizerBuiltin && DOM.tokenizerBuiltin.value === '') syncTokenizer();
     const taskTypes = [...document.querySelectorAll('.task-type-cb:checked')].map((cb) => cb.value);
     const io = [];
     DOM.ioContainer.querySelectorAll('.row-item').forEach((row) => {
@@ -502,7 +579,12 @@ function applyConfig(cfg) {
     if (!cfg) return;
     if (cfg.model_name !== undefined) DOM.modelName.value = cfg.model_name || '';
     if (cfg.api_url !== undefined) DOM.apiUrl.value = cfg.api_url || '';
-    if (cfg.tokenizer_path !== undefined) DOM.tokenizerPath.value = cfg.tokenizer_path || '';
+    if (cfg.tokenizer_path !== undefined) {
+        const raw = cfg.tokenizer_path || '';
+        DOM.tokenizerPath.value = raw;
+        const matched = builtinTokenizerOptionByPath(raw);
+        DOM.tokenizerBuiltin.value = matched ? matched.value : (raw ? 'custom' : '');
+    }
     // 兼容早期 localStorage / 命令解析结果里的 openclaw_dataset_* 键名
     const dsName = cfg.dataset_name ?? cfg.openclaw_dataset_name;
     const dsPath = cfg.dataset_path ?? cfg.openclaw_dataset_path;
@@ -526,6 +608,7 @@ function applyConfig(cfg) {
     syncProtocol();
     syncMultiTurn();
     syncTools();
+    syncTokenizer();
 
     if (Array.isArray(cfg.openai_api_keys) && cfg.openai_api_keys.length) {
         DOM.apiKeyContainer.innerHTML = '';
@@ -563,13 +646,18 @@ function validateConfig(cfg) {
         toast(msg, 'err');
         return msg;
     };
-    [DOM.modelName, DOM.apiUrl, DOM.tokenizerPath, DOM.datasetPath].forEach((el) => el.classList.remove('invalid'));
+    [DOM.modelName, DOM.apiUrl, DOM.tokenizerPath, DOM.tokenizerBuiltin, DOM.datasetPath]
+        .forEach((el) => el && el.classList.remove('invalid'));
     if (!cfg.model_name) return fail('请填写模型名称', DOM.modelName);
     if (!cfg.api_url) return fail('请填写 API URL', DOM.apiUrl);
     if (!cfg.openai_api_keys.length) return fail('请至少填写一个 API Key');
     if (!cfg.task_types.length) return fail('请至少选择一种任务类型');
     if (cfg.task_types.includes('random') && !cfg.tokenizer_path) {
-        return fail('random 任务必须填写 tokenizer 路径', DOM.tokenizerPath);
+        if (DOM.tokenizerBuiltin.value === '') {
+            return fail('当前模型名无法自动匹配内置 tokenizer，请选择 openai / deepseek / qwen / glm，或填写自定义路径',
+                DOM.tokenizerBuiltin);
+        }
+        return fail('random 任务需要 tokenizer：请选择内置 tokenizer 或填写路径', DOM.tokenizerPath);
     }
     if (cfg.task_types.includes('dataset') &&
         ['line_by_line', 'custom', 'custom_multi_turn', 'mock_messages'].includes(cfg.dataset_name) &&
@@ -588,9 +676,6 @@ function validateConfig(cfg) {
         }
         if (cfg.task_types.includes('manual')) {
             return fail('多轮模式不支持 manual 任务，请改用 custom_multi_turn 数据集');
-        }
-        if (cfg.task_types.includes('random') && !cfg.tokenizer_path) {
-            return fail('多轮 + random 需要 tokenizer 路径（random_multi_turn）', DOM.tokenizerPath);
         }
         if (cfg.task_types.includes('dataset') && cfg.dataset_name === 'custom_multi_turn'
             && !cfg.dataset_path) {
@@ -642,6 +727,7 @@ window.Core = {
     refreshKeys, refreshManual, updateGridSummary, fillCRGroups, initDynamicRows,
     collectConfig, applyConfig, validateConfig, saveToLS, loadFromLS, keyCount,
     syncProtocol, syncMultiTurn, syncTools, parseTools, fillDatasetPresets,
+    syncTokenizer, onTokenizerSelectChange, onTokenizerPathInput, updateTokenizerTip,
     loadBuiltinDatasets, applyBuiltinDataset, updateMultiTurnPreview,
 };
 })();

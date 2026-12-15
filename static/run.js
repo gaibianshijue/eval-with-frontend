@@ -668,6 +668,23 @@ function bind() {
         }
     });
 
+    if (DOM.tokenizerBuiltin) {
+        DOM.tokenizerBuiltin.addEventListener('change', () => {
+            C.onTokenizerSelectChange();
+            C.updateGridSummary(); C.scheduleSave();
+        });
+        DOM.tokenizerPath.addEventListener('input', () => {
+            C.onTokenizerPathInput();
+            C.updateGridSummary(); C.scheduleSave();
+        });
+        DOM.modelName.addEventListener('input', () => {
+            if (DOM.tokenizerBuiltin.value === '') {
+                C.syncTokenizer();
+                C.updateGridSummary(); C.scheduleSave();
+            }
+        });
+    }
+
     ['#model_name', '#api_url', '#tokenizer_path', '#dataset_name',
      '#dataset_path', '#test_repeats', '#wait_between_tests',
      '#log_every_n_query', '#prefix_length', '#stream_mode'].forEach((sel) => {
@@ -702,6 +719,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     C.syncProtocol();
     C.syncMultiTurn();
     C.syncTools();
+    C.syncTokenizer();
     await C.loadBuiltinDatasets();
     bind();
     if (window.AdvPanel) {
